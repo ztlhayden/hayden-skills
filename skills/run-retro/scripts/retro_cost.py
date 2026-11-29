@@ -41,7 +41,7 @@ rows.append(('MAIN',) + cost(main))
 def role(first):
     f = first.lower()
     # The role sentence that opens each brief's prompt, most specific first.
-    if 'whole-run reviewer' in f or 'axis of a code review' in f: return 'whole-run review'
+    if 'whole-run reviewer' in f or 'axis of a code review' in f or '-axis review' in f: return 'whole-run review'
     if 'developer fixing' in f: return 'fix pass'
     if 'you are the developer' in f: return 'developer'
     if 'you are the reviewer' in f: return 'reviewer'

@@ -10,9 +10,9 @@ Load the `code-review` skill with the Skill tool for its two axes and its checkl
 Beyond the skill's two axes, check:
 - every box in the ticket: built, partly built, or not, with file:line;
 - anything built that the ticket, spec and decisions do not settle (an invented rule, a widened scope, a reshaped box), which is a finding even when the code is good;
-- tests: do they follow the sheet's Tests, cover the ticket's listed tests, and use made-up content;
+- tests: do they follow the sheet's Tests, use made-up content, and cover the ticket's listed tests clause by clause (a test asked for at every level, or for a reorder and a removal, asserts each; one clause missing is fix-required). An assertion that can't fail is fix-required too, not a note;
 - generated files and schema changes regenerated and committed as the sheet's Generated files says;
-- the full checks: run the sheet's Checks in the foreground, waiting as long as a shared lock makes them wait, and report the result. Never hand back while one is still running as a background task: each of its notifications wakes you to hand back again (one reviewer re-sent the same verdict a dozen times, at nine times a review's usual cost);
+- the full checks: run the sheet's Checks in the foreground, waiting as long as a shared lock makes them wait, and report the result, warnings included: a warning the base commit doesn't print is fix-required, exit code 0 or not. Never hand back while one is still running as a background task: each of its notifications wakes you to hand back again (one reviewer re-sent the same verdict a dozen times, at nine times a review's usual cost);
 - the developer's report (the message names its file): does the code match what it claims;
 - commit messages and code name no ticket (its number, title or notes-repo path): the team reading the repo doesn't know the tickets, so each is a fix-required finding.
 
