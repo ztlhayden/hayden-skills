@@ -31,6 +31,11 @@ print('total ctx-turns (M):', round(tot/1e6, 1))
 # simulate: a fresh tester starts at START ctx (brief + skill + this-machine + README + handover), each check adds its measured turns and growth
 START = int(sys.argv[2]) if len(sys.argv) > 2 else 70000
 checks = [(len(cs), growth[ch]) for ch, cs in per.items() if ch >= 1]
+# index 0 is read-in alone, unless the first prompt carried a check: then it runs long.
+# Its growth starts at START, as the simulated checks do.
+if 0 in per and len(per[0]) > 15:
+    cs = per[0]
+    checks.insert(0, (len(cs), max(0, cs[-1] - max(START, cs[0]))))
 def simulate(every, turn_scale=1.0):
     total = 0; ctx = START; n = 0; testers = 1
     for i, (nt, g) in enumerate(checks):
@@ -40,10 +45,10 @@ def simulate(every, turn_scale=1.0):
         for k in range(nt):
             total += ctx + g * k / max(nt, 1)
         ctx += g
-    return testers, round(total/1e6)
-for every in (3, 4, 5, 6, 8, 99):
+    return testers, round(total/1e6, 1)
+for every in (1, 2, 3, 4, 5, 6, 8, 99):
     print('rotate every', every, '-> testers, ctx-turns (M):', simulate(every))
 print('with seed helper (turns x0.75, growth x0.8):')
 checks = [(nt, int(g*0.8)) for nt, g in checks]
-for every in (3, 4, 5, 6, 8, 99):
+for every in (1, 2, 3, 4, 5, 6, 8, 99):
     print('rotate every', every, '->', simulate(every, 0.75))

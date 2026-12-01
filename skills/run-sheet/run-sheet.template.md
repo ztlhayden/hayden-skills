@@ -54,7 +54,7 @@ walks them again before the first agent and reports what changed.
 
 A ticket left `ready-for-human` only for a check by eye: its dependents start <on its merge / once it is closed>.
 
-Longest lane first. Opus for a custom admin screen or framework internals; Sonnet for a rule, a field or a migration.
+Longest lane first. Opus for a custom admin screen or framework internals; Sonnet for a rule, a field or a migration. A ticket that changes more than about fifteen files gets steps in Notes, each one that passes the Checks alone and is built by its own fresh developer (example: "steps: the shared price read; its callers and the migration; the admin form"). A "fresh developer past 200k tokens" line can't do this: the orchestrator sees a developer's context only when it hands back.
 
 A release lane (version bumps, a package published from `main`): its packed-app check (built, packed, installed in a fresh app, drawn) runs again on the tip that will merge, after any later change; the Final sweep lists it.
 
@@ -86,3 +86,4 @@ Which checks each ticket passes through, and how its work lands. Each option nam
 
 - <screen>, <screen>, <screen>: three sizes.
 - <where a package is released: the packed-app check, on the tip that will merge>
+- <where a scheduled job is to fail or be refused (a service down): the seed rows that give the job work, and that no other limit trips first. On an empty database a job with nothing to do passes>.
