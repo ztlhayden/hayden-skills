@@ -4,7 +4,8 @@ Usage: python3 -I commit_durations.py <subagents folder>
 
 A Bash tool call's duration is the time from the assistant message that issued it to the user
 message that carried its result. Only commands containing `git commit` count; `--amend` and
-`--no-verify` are listed separately since the hook may not run for them.
+`--no-verify` are listed separately since the hook may not run for them, and so is a call that
+waited on a permission prompt and was refused ("not run"): its time is the wait, not the hook.
 """
 
 import glob
@@ -45,7 +46,11 @@ for path in sorted(glob.glob(os.path.join(folder, "agent-*.jsonl"))):
                 if block.get("type") == "tool_result" and block.get("tool_use_id") in pending:
                     started, command = pending.pop(block["tool_use_id"])
                     seconds = (when(record) - started).total_seconds()
-                    flag = "amend" if "--amend" in command else "no-verify" if "--no-verify" in command else ""
+                    text = json.dumps(block.get("content"))
+                    # A call that waited on a permission prompt and was refused never ran.
+                    refused = "doesn't want to proceed" in text or "was rejected" in text
+                    flag = ("not run" if refused else "amend" if "--amend" in command
+                            else "no-verify" if "--no-verify" in command else "")
                     rows.append((aid, seconds, flag, command[:80].replace("\n", " ")))
 
 print("agent | seconds | flag | command")
