@@ -76,6 +76,8 @@ Each starts without your context. Copy the four briefs into your scratchpad, fil
 
 An agent the account's session limit stops is resumed where it stopped once the limit resets, with one message saying so; never restarted.
 
+An agent with no hand-back for 30 minutes: read the last lines of its transcript. A tool call with no result for 10 minutes is a stall, most often a permission prompt nobody will answer: stop the agent and give its worktree to a fresh agent of the same role and model, naming what the first had done and the call it stuck on. One stall went unseen for over two hours.
+
 Keep your own notes (a run-state file in your scratchpad: agents, heads, what's next) if you like: they carry a run past compaction. Write each note in the same turn as the action it records, as one more call beside it, never in a turn of its own: every turn re-reads your whole context, and one run spent a fifth of its turns on note edits alone. The note on an agent you start goes in the same message as its Agent call, not the turn after its launch result.
 
 ## After each ticket
