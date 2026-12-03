@@ -22,11 +22,11 @@ def cost(path):
         elif o.get('type') == 'user' and not first:
             c = (o.get('message') or {}).get('content')
             if isinstance(c, str):
-                first = c[:70]
+                first = c[:300]
             elif isinstance(c, list):
                 for x in c:
                     if x.get('type') == 'text':
-                        first = x['text'][:70]; break
+                        first = x['text'][:300]; break
     def total(key):
         return sum(u.get(key) or 0 for u in usage.values())
     inp, cr = total('input_tokens'), total('cache_read_input_tokens')
@@ -38,15 +38,20 @@ for path in sorted(glob.glob(os.path.join(folder, 'agent-*.jsonl'))):
 rows.append(('MAIN',) + cost(main))
 
 # role buckets
-def role(first):
-    f = first.lower()
+def role(head):
+    h = head.lower()
+    # An area reviewer the whole-run reviewer starts: its prompt names the shared brief, then an area.
+    if 'whole-run/brief' in h and 'your area' in h: return 'whole-run review'
+    # The rules below read only the opening, where each brief's role sentence is: further in, a
+    # developer's prompt may mention the final sweep or a fix.
+    f = h[:70]
     # The role sentence that opens each brief's prompt, most specific first.
     if 'whole-run reviewer' in f or 'axis of a code review' in f or '-axis review' in f: return 'whole-run review'
     if 'final sweep' in f: return 'final sweep'
     if 'developer fixing' in f or 'fresh developer' in f: return 'fix pass'
     if 'you are a developer' in f and ('taking over' in f or 'fixing' in f): return 'fix pass'
     if 'you are the developer' in f or 'you are a developer' in f: return 'developer'
-    if 'you are the reviewer' in f: return 'reviewer'
+    if 'you are the reviewer' in f or 'you are a reviewer' in f: return 'reviewer'
     if 'you are the merger' in f: return 'merger'
     if f.startswith('build ticket'): return 'developer'
     if f.startswith('review ticket'): return 'reviewer'
