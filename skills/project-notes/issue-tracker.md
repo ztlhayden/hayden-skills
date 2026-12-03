@@ -46,7 +46,7 @@ an issue to another milestone, editing a body).
   waiting on a person, and any blocker problems.
   Start a survey here instead of reading issues.
 - `list <milestone>`: every open issue in it, one line each, with its open
-  blockers.
+  blockers; a parent's sub-issues indented under it.
 - `show <n>`: an issue with all but its last comment folded, for surveys.
   Before working on an issue, read it whole with `show --all <n>`: comments
   hold open questions, branches and handoff notes.
@@ -61,6 +61,8 @@ an issue to another milestone, editing a body).
   blockers (see New issues).
 - `status <n> <status>`, `priority <n> now|soon|later`, `block [--remove] <n>
   <blocker>...`: triage changes, each with an optional `--comment-file`.
+- `parent <n> <p>` makes `n` a sub-issue of `p` (moving it from any other
+  parent); `parent <n> --remove` takes it out. See Parents.
 - `board <n>...`: copy labels onto the board, for issues changed with raw
   `gh` or a board that lags. `board --all` syncs every issue, reading the
   whole board: for catching up only, as it is heavy on GitHub's rate limits.
@@ -78,10 +80,44 @@ Tests: `python3 test_issues.py` in the scripts folder.
   is for), `project:` (the notes folder), `repo:` (where the code lands, its
   GitHub name without the owner; one or more), `status:` (see
   `triage-labels.md`). Plus `type:` (`task`, `grilling`, `prototype`,
-  `research`) and, once triaged, a priority.
+  `research`, or `epic` for a parent) and, once triaged, a priority.
 - **Blocked** is GitHub's own *blocked by* link, not a label: give a blocked
   issue the status it takes once unblocked. Only open blockers count. **Done**
   is closed as completed; **wontfix** is closed as not planned.
+
+## Parents
+
+Three structures, each for one thing: the **milestone** is the feature, a
+**parent** (GitHub's sub-issues) is a slice of it, and *blocked by* is the
+order. Don't use one for another: a parent says what belongs together, never
+what comes first.
+
+- **When:** a feature with more than about eight tickets, grouped into
+  slices a reader can take in (the data model, the editor, the rollout); a
+  wayfinding effort, whose child tickets are sub-issues of the question they
+  came from; a triaged issue that turned out to be several tickets, which
+  becomes their parent. A small feature needs none.
+- **Shape:** one level deep; a parent and its sub-issues share one
+  milestone; a parent carries the four label groups, `type:epic` and the
+  priority of its most urgent sub-issue. Its status is `needs-triage` until
+  the slice is triaged, then `ready-for-agent` (nothing starts it; the label
+  only keeps it out of "Needs me"). Its body says what the slice
+  delivers and links the spec section; the work is in its sub-issues.
+- **Making one:** create the parent with `issues.py new ... --type epic`,
+  then each sub-issue with `new ... --parent <p>`, or move an existing
+  issue under it with `issues.py parent <n> <p>`. Both refuse a parent that
+  is closed, in another milestone or itself a sub-issue, and label the
+  parent `type:epic` if it isn't yet (GitHub search can't tell a parent by
+  its sub-issues, so the label is what keeps it out of Start here's lists).
+- **It is never work.** `survey` leaves parents out of its ready and
+  waiting lists and counts them apart; `claim` refuses one; `close` refuses
+  one with an open sub-issue. Closing a parent's last open sub-issue closes
+  the parent as completed, with a comment, and reports what that unblocks.
+- **As a blocker,** a parent stands for its whole slice: it stays open
+  until the last sub-issue closes, and `chain` names it as waiting on its
+  `sub-issues`. Block on the one sub-issue that matters where you can.
+- `check` reports a parent left open with every sub-issue closed, and a
+  sub-issue in another milestone than its parent.
 
 ## Working an issue
 
@@ -117,7 +153,7 @@ Tests: `python3 test_issues.py` in the scripts folder.
 
 - **From an agent:** `issues.py new --title ... --body-file <file> --org <o>
   --project <p> [--repo <r>]... --type <t> --status <s> [--priority now|soon]
-  --milestone <project>/<feature> [--blocked-by <n>]...`. It refuses a label or
+  --milestone <project>/<feature> [--blocked-by <n>]... [--parent <p>]`. It refuses a label or
   milestone the repo doesn't have, so a typo can't make one; for a new
   project, repo, type or feature add `--create` (and
   `--milestone-description <spec link>`), which makes them and rebuilds
@@ -200,7 +236,8 @@ Used by `/wayfinder`, for one effort's milestone:
 - **Map**: `map.md` (Notes / Decisions so far / Fog), a file in
   `<project>/specs/<effort>/` beside the spec.
 - **Child ticket**: an issue in the milestone with the question in the body
-  and its `type:` label.
+  and its `type:` label; a sub-issue (`new ... --parent <p>`) of the ticket
+  whose answer raised it, when there is one.
 - **Blocking**: *blocked by* links. A ticket is unblocked when every blocker
   is closed as completed.
 - **Frontier**: `issues.py survey <milestone>`'s startable list; lowest

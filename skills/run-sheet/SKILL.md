@@ -21,7 +21,7 @@ The user passes a milestone (`<project>/<feature>`), or a feature folder (`<proj
 
 From `<notes>`:
 
-- The tickets, one line each: `<issues> list <milestone>`. The `ready-for-agent` ones are the run's candidates; the rest (`ready-for-human`, `needs-*`, in progress) are listed as out of scope.
+- The tickets, one line each: `<issues> list <milestone>`. The `ready-for-agent` ones are the run's candidates; the rest (`ready-for-human`, `needs-*`, in progress) are listed as out of scope. A parent (a line with `sub-issues n/m`, its sub-issues indented under it) is never a candidate: its sub-issues are, and its slice is a first guess at a lane.
 - Each candidate's boxes, blockers and last comment: `<issues> show <n>`. Read whole (`show --all`) any ticket whose last comment points at its earlier comments.
 - The newest `sessions/*-run-sheet.md` for the same repo: its header lines (repo, branch, PR, desks, report name) carry over unless the user says otherwise; its model choices show what fitted.
 - `~/.claude/skills/project-notes/ticket-checklist.md`. A candidate that fails a line of it is not in the run: list it under a "Checklist" heading in your reply with the failing line, and leave its status alone.
