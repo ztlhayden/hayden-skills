@@ -54,7 +54,11 @@ walks them again before the first agent and reports what changed.
 
 A ticket left `ready-for-human` only for a check by eye: its dependents start <on its merge / once it is closed>.
 
-Longest lane first. Opus for a custom admin screen or framework internals; Sonnet for a rule, a field or a migration. A ticket that changes more than about fifteen files gets steps in Notes, each one that passes the Checks alone and is built by its own fresh developer (example: "steps: the shared price read; its callers and the migration; the admin form"). A "fresh developer past 200k tokens" line can't do this: the orchestrator sees a developer's context only when it hands back.
+Critical path: <the longest chain of blockers, ticket by ticket, and the tickets in other lanes that wait on its middle>. When most lanes wait on one chain, the run is mostly serial: one run with five lanes had no developer running for over a third of its time. Say so here, and where a lane can start without the chain, start it first.
+
+More than about 15 buildable tickets: split them into two sheets, each run in its own session, the second cut from the first's merged tip. The orchestrator re-reads its whole context every turn, and on runs of 25 and 26 tickets it compacted twice, at about 365k each time.
+
+Longest lane first. Opus for a custom admin screen or framework internals; Sonnet for a rule, a field or a migration. A ticket that changes more than about ten files gets steps in Notes, each one that passes the Checks alone and is built by its own fresh developer (example: "steps: the shared price read; its callers and the migration; the admin form"). A "fresh developer past 200k tokens" line can't do this: the orchestrator sees a developer's context only when it hands back.
 
 A release lane (version bumps, a package published from `main`): its packed-app check (built, packed, installed in a fresh app, drawn) runs again on the tip that will merge, after any later change; the Final sweep lists it.
 
