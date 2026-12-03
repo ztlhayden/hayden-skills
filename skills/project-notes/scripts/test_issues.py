@@ -45,7 +45,14 @@ def fake_gh(args: list[str]) -> None:
         i = st["issues"][str(n)]
         node = lambda b: {"number": b, "state": st["issues"][str(b)]["state"]} if str(b) in st["issues"] else {"number": b, "state": "OPEN"}
         blocking = [int(k) for k, v in st["issues"].items() if n in v.get("blockedBy", [])]
-        full = {"number": n, "title": i["title"], "state": i["state"], "stateReason": i.get("stateReason", ""),
+        subs = [int(k) for k, v in st["issues"].items() if v.get("parent") == n]
+        brief = lambda m: {"number": m, "title": st["issues"][str(m)]["title"], "state": st["issues"][str(m)]["state"],
+                           "url": REPO_URL + str(m)}
+        full = {
+                "parent": brief(i["parent"]) if i.get("parent") else None,
+                "subIssues": {"nodes": [brief(m) for m in sorted(subs)], "totalCount": len(subs)},
+                "subIssuesSummary": {"total": len(subs), "percentCompleted": 0,
+                                     "completed": sum(1 for m in subs if st["issues"][str(m)]["state"] == "CLOSED")},"number": n, "title": i["title"], "state": i["state"], "stateReason": i.get("stateReason", ""),
                 "url": REPO_URL + str(n), "labels": [{"name": l} for l in i["labels"]],
                 "milestone": {"title": i["milestone"]} if i.get("milestone") else None,
                 "blockedBy": {"nodes": [node(b) for b in i.get("blockedBy", [])], "totalCount": len(i.get("blockedBy", []))},
@@ -64,13 +71,21 @@ def fake_gh(args: list[str]) -> None:
         labels = [v for k, v in zip(a, a[1:]) if k == "--label"]
         st["issues"][n] = {"title": opt("--title"), "state": "OPEN", "labels": labels, "milestone": opt("--milestone"),
                            "blockedBy": [], "body": Path(opt("--body-file")).read_text(), "comments": []}
+        if opt("--parent"):
+            st["issues"][n]["parent"] = int(opt("--parent"))
         print(REPO_URL + n)
     elif a[:2] == ["issue", "view"]:
         out = render(int(a[2]))
     elif a[:2] == ["issue", "edit"]:
         i = st["issues"][a[2]]
+        if "--remove-parent" in a:
+            i.pop("parent", None)
         for k, v in zip(a, a[1:]):
-            if k == "--remove-label":
+            if k == "--parent":
+                if i.get("parent"):  # GitHub wants the old parent removed first
+                    sys.exit("GraphQL: Issue may not contain duplicate sub-issues / already has a parent")
+                i["parent"] = int(v)
+            elif k == "--remove-label":
                 i["labels"].remove(v)
             elif k == "--add-label":
                 i["labels"].append(v)
@@ -160,7 +175,7 @@ def world():
     }
 
 
-class Issues(unittest.TestCase):
+class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.notes = Path(self.tmp.name) / "notes"
@@ -197,6 +212,8 @@ class Issues(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout
 
+
+class Issues(Base):
     def test_config_missing_or_wrong(self):
         (self.notes / "project-notes.json").unlink()
         r = self.run_cli("survey")
@@ -555,6 +572,114 @@ class Issues(unittest.TestCase):
         out = self.ok("start-here", "--dry-run")
         self.assertNotIn("**Board:**", out)
         self.assertIn("_None yet", out)
+
+
+class Parents(Base):
+    """#11 is a parent in shop/checkout; #2 and #6 are its sub-issues."""
+
+    def setUp(self):
+        super().setUp()
+        st = self.st()
+        st["issues"]["11"] = iss("Checkout slice", "ready-for-agent", "soon")
+        st["issues"]["2"]["parent"] = st["issues"]["6"]["parent"] = 11
+        st["issues"]["4"]["blockedBy"].append(11)
+        st["labels"] += ["type:task", "status:needs-triage"]
+        self.save(st)
+
+    def comment_file(self, text="Built it.\n"):
+        f = Path(self.tmp.name) / "c.md"
+        f.write_text(text)
+        return str(f)
+
+    def test_survey_counts_parents_apart_and_never_ready(self):
+        out = self.ok("survey")
+        self.assertIn("shop/checkout (6): 4 ready-for-agent, 1 ready-for-human, 1 in-progress-me; "
+                      "1 now, 4 soon, 1 later; 2 blocked; 1 parent", out)
+        ready = out.split("ready:")[1].split("waiting on a person:")[0]
+        self.assertNotIn("#11", ready)
+        self.assertIn("#2 soon  Helper", ready)
+
+    def test_list_nests_sub_issues(self):
+        lines = self.ok("list", "shop/checkout").splitlines()
+        self.assertEqual(lines[:3], ["#3 ready-for-agent soon blocked-by #2  Uses the helper",
+                                     "#4 ready-for-agent now blocked-by #3,#5,#11  Urgent, waits on a person",
+                                     "#5 ready-for-human later  Maintainer decides"])
+        self.assertEqual(lines[-3:], ["#11 ready-for-agent soon sub-issues 0/2  Checkout slice",
+                                      "  #2 ready-for-agent soon  Helper",
+                                      "  #6 ready-for-agent soon  Blocker closed"])
+
+    def test_claim_refuses_a_parent(self):
+        r = self.run_cli("claim", "--force", "11")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("is a parent (sub-issues 0/2)", r.stderr)
+        self.assertIn("status:ready-for-agent", self.labels(11))
+
+    def test_close_refuses_a_parent_with_open_sub_issues(self):
+        r = self.run_cli("close", "11", "--completed", "--comment-file", self.comment_file())
+        self.assertIn("open sub-issues #2, #6", r.stderr)
+        self.assertEqual(self.st()["issues"]["11"]["state"], "OPEN")
+
+    def test_last_sub_issue_closes_the_parent(self):
+        out = self.ok("close", "2", "--completed", "--comment-file", self.comment_file())
+        self.assertNotIn("closed parent", out)
+        self.assertEqual(self.st()["issues"]["11"]["state"], "OPEN")
+        out = self.ok("close", "6", "--not-planned", "--comment-file", self.comment_file())
+        p = self.st()["issues"]["11"]
+        self.assertEqual((p["state"], p["stateReason"]), ("CLOSED", "COMPLETED"))
+        self.assertIn("last open sub-issue, #6", p["comments"][-1]["body"])
+        self.assertIn("closed parent #11 as completed", out)
+        self.assertIn("#4 still waits on #3, #5", out)  # what the parent blocked, reported
+        self.assertEqual(self.st()["items"]["11"]["status"], "Done")
+
+    def test_waits_on_a_parent_names_its_sub_issues(self):
+        st = self.st()
+        st["issues"]["4"]["blockedBy"] = [11]
+        self.save(st)
+        self.assertIn("waits on: #11 sub-issues (ready-for-agent)", self.ok("chain", "4"))
+
+    def test_show_parent_and_sub_issue(self):
+        self.assertIn("parent of 0/2 done: #2, #6", self.ok("show", "11"))
+        self.assertIn("sub-issue of #11  Checkout slice", self.ok("show", "2"))
+
+    def test_new_with_parent_labels_it_epic(self):
+        out = self.ok("new", "--title", "Another", "--body-file", self.comment_file("Body.\n"), "--org", "acme",
+                      "--project", "shop", "--type", "task", "--status", "needs-triage",
+                      "--milestone", "shop/checkout", "--parent", "11")
+        self.assertIn("created #12  Another (sub-issue of #11)", out)
+        self.assertEqual(self.st()["issues"]["12"]["parent"], 11)
+        self.assertIn("type:epic", self.labels(11))
+        self.assertIn("type:epic", self.st()["labels"])
+        r = self.run_cli("new", "--title", "Wrong", "--body-file", self.comment_file(), "--org", "acme",
+                         "--project", "shop", "--type", "task", "--status", "needs-triage",
+                         "--milestone", "blog/comments", "--parent", "11")
+        self.assertIn("a parent is a slice of one feature", r.stderr)
+        self.assertNotIn("13", self.st()["issues"])
+
+    def test_parent_moves_and_removes(self):
+        st = self.st()
+        st["issues"]["12"] = iss("Other slice", "ready-for-agent", "soon")
+        self.save(st)
+        self.assertIn("#3 is now a sub-issue of #11", self.ok("parent", "3", "11"))
+        self.assertIn("is now a sub-issue of #12 (was #11)", self.ok("parent", "3", "12"))
+        self.assertEqual(self.st()["issues"]["3"]["parent"], 12)
+        self.assertIn("no longer a sub-issue of #12", self.ok("parent", "3", "--remove"))
+        self.assertNotIn("parent", self.st()["issues"]["3"])
+        self.assertIn("one level deep", self.run_cli("parent", "3", "2").stderr)  # #2 is a sub-issue
+        self.assertIn("one level deep", self.run_cli("parent", "11", "12").stderr)  # #11 has sub-issues
+        self.assertIn("is closed", self.run_cli("parent", "3", "1").stderr)
+        self.assertIn("not shop/checkout", self.run_cli("parent", "3", "7").stderr)
+        self.assertIn("own parent", self.run_cli("parent", "3", "3").stderr)
+
+    def test_check_reports_parent_problems(self):
+        st = self.st()
+        st["issues"]["6"]["milestone"] = "blog/comments"
+        st["issues"]["12"] = iss("Finished slice", "ready-for-agent", "soon")
+        st["issues"]["13"] = iss("Its only part", "ready-for-agent", "soon", state="CLOSED")
+        st["issues"]["13"]["parent"] = 12
+        self.save(st)
+        out = self.ok("check")
+        self.assertIn("! #6 is in blog/comments, its parent #11 in shop/checkout", out)
+        self.assertIn("! #12 has all 1 sub-issues closed: close it", out)
 
 
 if __name__ == "__main__":

@@ -14,8 +14,9 @@ Usage:
   python3 issues.py search [--all] WORDS...
   python3 issues.py new --title T --body-file F --org O --project P --type T --status S
                         --milestone M [--repo R]... [--priority now|soon] [--blocked-by N]...
-                        [--create [--milestone-description D]]
+                        [--parent P] [--create [--milestone-description D]]
   python3 issues.py block [--remove] N BLOCKER...
+  python3 issues.py parent N (P | --remove)
   python3 issues.py status N STATUS [--comment-file FILE]
   python3 issues.py priority N (now | soon | later) [--comment-file FILE]
   python3 issues.py board (N... | --all)
@@ -81,6 +82,21 @@ release do those), posting FILE first if given, and syncs the board.
 priority sets priority:now or priority:soon in place of the old one (later
 removes it), posting FILE first if given, and reports the same findings.
 
+A parent is an issue with sub-issues, or labelled type:epic (one made
+before its sub-issues): a slice of a feature, in the same milestone as its
+sub-issues, one level deep. It is never work itself: survey leaves parents
+out of its ready and waiting lists and counts them apart (`2 parents`), list
+prints each parent's sub-issues indented under it with `sub-issues 2/5`
+(closed of all), claim refuses one, and close refuses one with an open
+sub-issue. Closing a parent's last open sub-issue closes the parent as
+completed, with a comment saying so. new --parent P and parent N P make N a
+sub-issue of P (parent N --remove takes it out); both refuse a P that is
+closed, in another milestone, or itself a sub-issue, and an N that has
+sub-issues. check reports parents whose sub-issues are all closed and
+sub-issues in another milestone than their parent. A parent that blocks an
+issue stays open until its last sub-issue closes, so the blocker walk needs
+nothing more; it names such a blocker as waiting on its `sub-issues`.
+
 Together these cover every ticket change an unattended run makes, so a run
 never needs raw gh on the issues repo.
 
@@ -121,7 +137,8 @@ IN_PROGRESS = {"in-progress-me", "in-progress-agent"}
 AGENT = {"ready-for-agent", "in-progress-agent"}
 RANK = {"now": 2, "soon": 1, "later": 0, "untriaged": 0}
 BOARD_FIELDS = {"status": "Triage", "project": "Project", "org": "Org", "repo": "Code repo"}
-LIST_FIELDS = "number,title,state,labels,milestone,blockedBy"
+LIST_FIELDS = "number,title,state,labels,milestone,blockedBy,parent,subIssuesSummary"
+EPIC = "type:epic"
 
 
 # --- the config -------------------------------------------------------------
@@ -237,8 +254,21 @@ def issue(raw: dict) -> dict:
         "labels": labels,
         "milestone": (raw.get("milestone") or {}).get("title"),
         "blockers": [(b["number"], b["state"]) for b in bb["nodes"]],
+        "parent": (raw.get("parent") or {}).get("number"),
+        "subs": (raw.get("subIssuesSummary") or {}).get("total", 0),
+        "subs_done": (raw.get("subIssuesSummary") or {}).get("completed", 0),
         "raw": raw,
     }
+
+
+def is_parent(i: dict) -> bool:
+    """A slice of a feature, never work itself: it has sub-issues, or is labelled type:epic."""
+    return i["subs"] > 0 or EPIC in i["labels"]
+
+
+def children(issues: dict[int, dict], p: int) -> list[int]:
+    """p's open sub-issues among issues."""
+    return sorted(n for n, i in issues.items() if i["parent"] == p)
 
 
 def status(i: dict) -> str:
@@ -255,6 +285,8 @@ def priority(i: dict) -> str:
 def who(i: dict | None) -> str:
     if i is None:
         return "elsewhere"
+    if is_parent(i):
+        return "sub-issues"
     return "agent" if status(i) in AGENT else "person"
 
 
@@ -361,7 +393,8 @@ def cmd_survey(a) -> None:
             continue
         groups.setdefault(i["milestone"] or "(no milestone)", []).append(i)
     for m in sorted(groups):
-        its = groups[m]
+        np = sum(1 for i in groups[m] if is_parent(i))
+        its = [i for i in groups[m] if not is_parent(i)]
         st = {}
         for i in its:
             st[status(i) or "no-status"] = st.get(status(i) or "no-status", 0) + 1
@@ -371,8 +404,10 @@ def cmd_survey(a) -> None:
         nb = sum(1 for i in its if g.open_blockers(i["number"]))
         s = ", ".join(f"{st[k]} {k}" for k in STATUSES + ["no-status"] if k in st)
         p = ", ".join(f"{pr[k]} {k}" for k in RANK if k in pr)
-        print(f"{m} ({len(its)}): {s}; {p}" + (f"; {nb} blocked" if nb else ""))
-    shown = {i["number"] for its in groups.values() for i in its}
+        print(f"{m} ({len(its)}): {s}; {p}" + (f"; {nb} blocked" if nb else "")
+              + (f"; {np} parent" + ("s" if np > 1 else "") if np else ""))
+    everything = {i["number"] for its in groups.values() for i in its}
+    shown = {n for n in everything if not is_parent(issues[n])}
     ready = [issues[n] for n in shown if status(issues[n]) == "ready-for-agent" and not g.open_blockers(n)]
     ready.sort(key=lambda i: (-RANK[priority(i)], i["number"]))
     print("ready:" + ("" if ready else " none"))
@@ -385,19 +420,46 @@ def cmd_survey(a) -> None:
         print("waiting on a person:")
         for i in human:
             print(f"  #{i['number']} {priority(i)}  {i['title']}")
-    for p in g.problems(None if not a.milestone else shown):
+    for p in g.problems(None if not a.milestone else everything):
         print(p)
+    for p in parent_problems(issues, None if not a.milestone else everything):
+        print(p)
+
+
+def parent_problems(issues: dict[int, dict], among: set[int] | None = None) -> list[str]:
+    """Parents left open with every sub-issue closed, and sub-issues outside their parent's milestone."""
+    out = []
+    for n in sorted(issues if among is None else among):
+        i = issues.get(n)
+        if not i:
+            continue
+        if i["subs"] and not children(issues, n):
+            out.append(f"! #{n} has all {i['subs']} sub-issues closed: close it")
+        p = issues.get(i["parent"]) if i["parent"] else None
+        if p and p["milestone"] != i["milestone"]:
+            out.append(f"! #{n} is in {i['milestone'] or 'no milestone'}, its parent #{p['number']} in "
+                       f"{p['milestone'] or 'no milestone'}")
+    return out
 
 
 def cmd_list(a) -> None:
     issues = load_open()
-    for n in sorted(issues):
+    mine = {n for n, i in issues.items() if i["milestone"] == a.milestone}
+
+    def show(n: int, depth: int) -> None:
         i = issues[n]
-        if i["milestone"] != a.milestone:
-            continue
         by = [b for b, s in i["blockers"] if s == "OPEN"]
         blocked = (" blocked-by " + ",".join(f"#{b}" for b in by)) if by else ""
-        print(f"#{n} {status(i) or 'no-status'} {priority(i)}{blocked}  {i['title']}")
+        subs = f" sub-issues {i['subs_done']}/{i['subs']}" if is_parent(i) else ""
+        print(f"{'  ' * depth}#{n} {status(i) or 'no-status'} {priority(i)}{subs}{blocked}  {i['title']}")
+        if depth < 5:
+            for c in children(issues, n):
+                if c in mine:
+                    show(c, depth + 1)
+
+    for n in sorted(mine):
+        if issues[n]["parent"] not in mine:
+            show(n, 0)
 
 
 def cmd_search(a) -> None:
@@ -426,9 +488,55 @@ def blocker_findings(n: int) -> None:
         print(p)
 
 
+def check_parent(p: int, milestone: str | None, n: int | None = None) -> None:
+    """Exit unless p can take a sub-issue in milestone (and n, if given, can be one)."""
+    if n == p:
+        sys.exit(f"#{n} can't be its own parent")
+    pi = view(p)
+    if pi["state"] != "OPEN":
+        sys.exit(f"#{p} is closed")
+    if pi["parent"]:
+        sys.exit(f"#{p} is itself a sub-issue of #{pi['parent']}: parents are one level deep")
+    if pi["milestone"] != milestone:
+        sys.exit(f"#{p} is in {pi['milestone'] or 'no milestone'}, not {milestone or 'no milestone'}: "
+                 "a parent is a slice of one feature")
+    if n is not None and view(n)["subs"]:
+        sys.exit(f"#{n} has sub-issues of its own: parents are one level deep")
+    if EPIC not in pi["labels"]:
+        # GitHub search can't tell a parent by its sub-issues; Start here leaves out the label.
+        have = {l["name"] for l in gh_json("label", "list", "-R", REPO, "--limit", "500", "--json", "name")}
+        if EPIC not in have:
+            gh("label", "create", EPIC, "-R", REPO, "--color", LABEL_COLORS["type"], "--description",
+               "A parent: a slice of a feature, never work itself")
+        gh("issue", "edit", str(p), "-R", REPO, "--add-label", EPIC)
+        print(f"#{p} labelled {EPIC}")
+
+
+def cmd_parent(a) -> None:
+    i = view(a.n)
+    if a.remove:
+        if not i["parent"]:
+            sys.exit(f"#{a.n} has no parent")
+        gh("issue", "edit", str(a.n), "-R", REPO, "--remove-parent")
+        print(f"#{a.n} is no longer a sub-issue of #{i['parent']}")
+        return
+    if a.p is None:
+        sys.exit("Name the parent, or --remove")
+    if i["parent"] == a.p:
+        print(f"#{a.n} is already a sub-issue of #{a.p}")
+        return
+    check_parent(a.p, i["milestone"], a.n)
+    if i["parent"]:
+        gh("issue", "edit", str(a.n), "-R", REPO, "--remove-parent")
+    gh("issue", "edit", str(a.n), "-R", REPO, "--parent", str(a.p))
+    print(f"#{a.n} is now a sub-issue of #{a.p}" + (f" (was #{i['parent']})" if i["parent"] else ""))
+
+
 def cmd_new(a) -> None:
     if not os.path.isfile(a.body_file):
         sys.exit(f"No such file: {a.body_file}")
+    if a.parent is not None:
+        check_parent(a.parent, a.milestone)
     if a.status not in STATUSES or a.status in IN_PROGRESS:
         sys.exit(f"--status must be one of {', '.join(s for s in STATUSES if s not in IN_PROGRESS)}")
     labels = [f"org:{a.org}", f"project:{a.project}", f"type:{a.type}", f"status:{a.status}"]
@@ -458,12 +566,14 @@ def cmd_new(a) -> None:
     args = ["issue", "create", "-R", REPO, "--title", a.title, "--body-file", a.body_file, "--milestone", a.milestone]
     for l in labels:
         args += ["--label", l]
+    if a.parent is not None:
+        args += ["--parent", str(a.parent)]
     n = int(gh(*args).rstrip("/").rsplit("/", 1)[1])
     for b in a.blocked_by:
         gh("issue", "edit", str(n), "-R", REPO, "--add-blocked-by", str(b))
     if BOARD is not None:
         sync_board([n])
-    print(f"created #{n}  {a.title}")
+    print(f"created #{n}  {a.title}" + (f" (sub-issue of #{a.parent})" if a.parent is not None else ""))
     if a.blocked_by:
         blocker_findings(n)
     if (missing or new_milestone) and START_HERE is not None:
@@ -520,7 +630,8 @@ def cmd_priority(a) -> None:
 
 def cmd_show(a) -> None:
     raw = gh_json("issue", "view", str(a.n), "-R", REPO, "--json",
-                  "number,title,state,stateReason,labels,milestone,blockedBy,blocking,body,comments")
+                  "number,title,state,stateReason,labels,milestone,blockedBy,blocking,body,comments,"
+                  "parent,subIssues,subIssuesSummary")
     i = issue(raw)
     state = raw["state"].lower() + (f" {raw['stateReason'].lower()}" if raw.get("stateReason") else "")
     print(f"#{i['number']} {i['title']} [{state}]")
@@ -529,6 +640,14 @@ def cmd_show(a) -> None:
     by = [f"#{b}" + ("" if s == "OPEN" else " closed") for b, s in i["blockers"]]
     if by or blk:
         print(f"blocked by: {', '.join(by) or 'none'} · blocks: {', '.join(blk) or 'none'}")
+    if i["parent"]:
+        par = raw["parent"]
+        print(f"sub-issue of #{par['number']}" + ("" if par.get("state", "OPEN") == "OPEN" else " closed")
+              + f"  {par.get('title', '')}")
+    if is_parent(i):
+        subs = [f"#{s['number']}" + ("" if s["state"] == "OPEN" else " closed")
+                for s in (raw.get("subIssues") or {}).get("nodes", [])]
+        print(f"parent of {i['subs_done']}/{i['subs']} done: {', '.join(subs) or 'none yet'}")
     print()
     print((raw.get("body") or "").strip())
     comments = raw.get("comments") or []
@@ -589,7 +708,7 @@ def cmd_check(a) -> None:
     print(f"{len(issues)} open, {len(blocked)} blocked, {len(problems)} blocker problems")
     for n in blocked:
         print(f"#{n} {priority(issues[n])} waits on {g.waits(n)}")
-    for p in problems:
+    for p in problems + parent_problems(issues):
         print(p)
     if START_HERE is not None and render_start_here().strip() != current_start_here().strip():
         print("! Start here is out of date: run issues.py start-here")
@@ -609,6 +728,9 @@ def cmd_claim(a) -> None:
         sys.exit(f"#{a.n} is closed")
     if st in IN_PROGRESS:
         sys.exit(f"#{a.n} is already {st}; leave it alone")
+    if is_parent(i):
+        sys.exit(f"#{a.n} is a parent (sub-issues {i['subs_done']}/{i['subs']}), not work itself: "
+                 "claim one of its sub-issues")
     open_by = [b for b, s in i["blockers"] if s == "OPEN"]
     if open_by and not a.force:
         sys.exit(f"#{a.n} is blocked by " + ", ".join(f"#{b}" for b in open_by) + " (--force to claim anyway)")
@@ -645,9 +767,13 @@ def cmd_comment(a) -> None:
 def cmd_close(a) -> None:
     if not os.path.isfile(a.comment_file):
         sys.exit(f"No such file: {a.comment_file}")
-    i = view(a.n)
+    i = view(a.n, LIST_FIELDS + ",subIssues")
     if i["state"] != "OPEN":
         sys.exit(f"#{a.n} is already closed")
+    open_subs = [s["number"] for s in (i["raw"].get("subIssues") or {}).get("nodes", []) if s["state"] == "OPEN"]
+    if open_subs:
+        sys.exit(f"#{a.n} is a parent with open sub-issues " + ", ".join(f"#{s}" for s in open_subs)
+                 + ": close those first (the last one closes it)")
     drop = [l for l in i["labels"] if l.removeprefix("status:") in IN_PROGRESS]
     if drop:
         args = ["issue", "edit", str(a.n), "-R", REPO]
@@ -661,9 +787,27 @@ def cmd_close(a) -> None:
     print(f"closed #{a.n} as {reason}")
     issues = load_open()
     issues.pop(a.n, None)
+    report_unblocked(issues, a.n)
+    p = i["parent"]
+    if p in issues and not children(issues, p):
+        with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as f:
+            f.write(f"**{time.strftime('%Y-%m-%d')} (issues.py):** Closed with its last open sub-issue, #{a.n}.\n")
+        try:
+            gh("issue", "comment", str(p), "-R", REPO, "--body-file", f.name)
+        finally:
+            os.unlink(f.name)
+        gh("issue", "close", str(p), "-R", REPO, "--reason", "completed")
+        sync_board([p])
+        print(f"closed parent #{p} as completed: no open sub-issues left")
+        issues.pop(p, None)
+        report_unblocked(issues, p)
+
+
+def report_unblocked(issues: dict[int, dict], closed: int) -> None:
+    """What closing `closed` freed, among the open issues."""
     for n, w in sorted(issues.items()):
-        if any(b == a.n for b, _ in w["blockers"]):
-            rest = [b for b, s in w["blockers"] if s == "OPEN" and b != a.n]
+        if any(b == closed for b, _ in w["blockers"]):
+            rest = [b for b, s in w["blockers"] if s == "OPEN" and b != closed]
             if rest:
                 print(f"#{n} still waits on " + ", ".join(f"#{b}" for b in rest))
             else:
@@ -911,6 +1055,7 @@ def main() -> None:
     s.add_argument("--repo", action="append", default=[], help="repeat for each; leave out for none")
     s.add_argument("--priority", choices=["now", "soon"])
     s.add_argument("--blocked-by", type=int, action="append", default=[])
+    s.add_argument("--parent", type=int, help="make it a sub-issue of this parent")
     s.add_argument("--create", action="store_true", help="create missing org/project/repo/type labels and the milestone")
     s.add_argument("--milestone-description")
     s.set_defaults(f=cmd_new)
@@ -920,6 +1065,8 @@ def main() -> None:
     s.add_argument("--comment-file"); s.set_defaults(f=cmd_priority)
     s = sub.add_parser("block"); s.add_argument("--remove", action="store_true"); s.add_argument("n", type=int)
     s.add_argument("blockers", type=int, nargs="+"); s.set_defaults(f=cmd_block)
+    s = sub.add_parser("parent"); s.add_argument("n", type=int); s.add_argument("p", type=int, nargs="?")
+    s.add_argument("--remove", action="store_true"); s.set_defaults(f=cmd_parent)
     s = sub.add_parser("board"); s.add_argument("--all", action="store_true"); s.add_argument("n", type=int, nargs="*")
     s.set_defaults(f=cmd_board)
     s = sub.add_parser("start-here"); s.add_argument("--dry-run", action="store_true"); s.set_defaults(f=cmd_start_here)
