@@ -3,7 +3,8 @@
 Usage: python3 -I commit_durations.py <subagents folder>
 
 A Bash tool call's duration is the time from the assistant message that issued it to the user
-message that carried its result. Only commands containing `git commit` count; `--amend` and
+message that carried its result. Only commands containing `git commit` count, `git -C <path>
+commit` included; `--amend` and
 `--no-verify` are listed separately since the hook may not run for them, and so is a call that
 waited on a permission prompt and was refused ("not run"): its time is the wait, not the hook.
 """
@@ -11,11 +12,14 @@ waited on a permission prompt and was refused ("not run"): its time is the wait,
 import glob
 import json
 import os
+import re
 import statistics
 import sys
 from datetime import datetime
 
 folder = sys.argv[1]
+# `git commit`, also with `-C <path>` or `-c key=value` options between the two words.
+COMMIT = re.compile(r"\bgit(\s+-[Cc]\s+\S+)*\s+commit\b")
 
 
 def when(record):
@@ -39,7 +43,7 @@ for path in sorted(glob.glob(os.path.join(folder, "agent-*.jsonl"))):
             for block in content:
                 if block.get("type") == "tool_use" and block.get("name") == "Bash":
                     command = (block.get("input") or {}).get("command") or ""
-                    if "git commit" in command:
+                    if COMMIT.search(command):
                         pending[block["id"]] = (when(record), command)
         elif record.get("type") == "user":
             for block in content:

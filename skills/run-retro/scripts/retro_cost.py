@@ -42,6 +42,8 @@ def role(head):
     h = head.lower()
     # An area reviewer the whole-run reviewer starts: its prompt names the shared brief, then an area.
     if 'whole-run/brief' in h and 'your area' in h: return 'whole-run review'
+    # The same, where the shared brief sits in a folder of another name (whole-review/common.md).
+    if h.startswith('read ') and 'whole-review/' in h[:200]: return 'whole-run review'
     # The rules below read only the opening, where each brief's role sentence is: further in, a
     # developer's prompt may mention the final sweep or a fix.
     f = h[:70]
