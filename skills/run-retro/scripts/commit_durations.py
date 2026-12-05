@@ -7,6 +7,7 @@ message that carried its result. Only commands containing `git commit` count, `g
 commit` included; `--amend` and
 `--no-verify` are listed separately since the hook may not run for them, and so is a call that
 waited on a permission prompt and was refused ("not run"): its time is the wait, not the hook.
+A call that runs `npm` or `npx` beside the commit is "chained": its time is mostly the script's.
 """
 
 import glob
@@ -53,8 +54,11 @@ for path in sorted(glob.glob(os.path.join(folder, "agent-*.jsonl"))):
                     text = json.dumps(block.get("content"))
                     # A call that waited on a permission prompt and was refused never ran.
                     refused = "doesn't want to proceed" in text or "was rejected" in text
+                    # A call that also runs a package script times that script, not the hook.
+                    chained = re.search(r"\bnp[mx]\s", command)
                     flag = ("not run" if refused else "amend" if "--amend" in command
-                            else "no-verify" if "--no-verify" in command else "")
+                            else "no-verify" if "--no-verify" in command
+                            else "chained" if chained else "")
                     rows.append((aid, seconds, flag, command[:80].replace("\n", " ")))
 
 print("agent | seconds | flag | command")

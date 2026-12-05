@@ -49,6 +49,8 @@ def role(head):
     f = h[:70]
     # The role sentence that opens each brief's prompt, most specific first.
     if 'whole-run reviewer' in f or 'axis of a code review' in f or '-axis review' in f: return 'whole-run review'
+    # An area reviewer whose prompt opens with its own role sentence.
+    if 'area reviewer' in f: return 'whole-run review'
     if 'final sweep' in f: return 'final sweep'
     if 'developer fixing' in f or 'fresh developer' in f: return 'fix pass'
     if 'you are a developer' in f and ('taking over' in f or 'fixing' in f): return 'fix pass'

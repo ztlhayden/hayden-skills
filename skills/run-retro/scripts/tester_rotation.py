@@ -10,7 +10,9 @@ for line in open(path):
     t = o.get('type'); msg = o.get('message') or {}; c = msg.get('content')
     if t == 'user':
         txt = c if isinstance(c, str) else ''.join(x.get('text','') for x in c if isinstance(x, dict) and x.get('type')=='text') if isinstance(c, list) else ''
-        if 'The coordinator sent a message' in txt and ('Check' in txt or 'sweep' in txt or 're-check' in txt): check += 1
+        # A check message in any case ("Next check: ..."); a retirement that mentions the check is not one.
+        low = txt.lower()
+        if 'the coordinator sent a message' in low and ('check' in low or 'sweep' in low) and 'retired' not in low[:140]: check += 1
     elif t == 'assistant':
         if msg.get('id') in seen: continue
         if msg.get('id'): seen.add(msg['id'])
