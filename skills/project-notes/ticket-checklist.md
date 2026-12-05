@@ -41,6 +41,11 @@ when writing it, and again before setting `status:ready-for-agent`.
 14. **A new way to save a record** (a grid, a drawer, an inline form) says what happens when
     the record was saved by someone else since it was opened: refused like an existing
     screen that checks (name it), or last save wins.
+15. **Every page, component, panel or count a box names is in the code today**: found with
+    `grep` in the repo when the ticket is written, and the file named in the box. "Add a row
+    to the order page's history" can't be built when only the customer's page has a history;
+    "the four lists" is a question when the code has two. A box whose thing isn't there says
+    where it is to be built, or the ticket stays `needs-triage`.
 
 A ticket that fails a line is not wrong; it is `status:needs-triage` until the maintainer
 settles the line (ask on the issue, as `issue-tracker.md`'s triage says), or the line is

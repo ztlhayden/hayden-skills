@@ -92,3 +92,4 @@ Which checks each ticket passes through, and how its work lands. Each option nam
 - <where a package is released: the packed-app check, on the tip that will merge>
 - <each state only a fault or timing shows (an error page, a spinner, a draft lost with its tab): how the tester reaches it (a fault switch, a slowed request, a closed tab), or "not reachable" here, so the report doesn't first find it unchecked at the end>.
 - <where a scheduled job is to fail or be refused (a service down): the seed rows that give the job work, and that no other limit trips first. On an empty database a job with nothing to do passes>.
+- <where the scheduled jobs are run once to see that none throws: the stand-ins that must be up for it (the fake sign-in, a service fake), and the jobs expected to refuse with the keys unset. A job that fails because a stand-in was down has not been checked>.
